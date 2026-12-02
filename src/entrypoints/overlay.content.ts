@@ -12,7 +12,10 @@ const OVERLAY_STYLES = `
 .bar { display: flex; align-items: center; gap: 6px; padding: 5px 8px; cursor: grab; user-select: none; white-space: nowrap; }
 .bar:active { cursor: grabbing; }
 .bar .ip { font: 600 12px ui-monospace, Menlo, monospace; }
-.bar .x { margin-left: 4px; border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 14px; padding: 0 2px; }
+.bar .tools { margin-left: auto; padding-left: 6px; display: flex; align-items: center; gap: 2px; }
+.bar .x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 14px; padding: 0 4px; border-radius: 4px; }
+.bar .x:hover { background: var(--soft); color: var(--fg); }
+.bar .collapse { font-size: 12px; }
 .panel { border-top: 1px solid var(--line); padding: 10px 12px; max-height: 60vh; overflow: auto; }
 `;
 
@@ -40,7 +43,7 @@ export default defineContentScript({
       let dragged = false;
 
       const draw = () => {
-        const bar = h('div', { class: 'bar', title: '点击展开/收起，拖动可移动' });
+        const bar = h('div', { class: 'bar', title: expanded ? '拖动可移动' : '点击展开，拖动可移动' });
         if (view?.kind === 'ready') {
           bar.append(
             h('span', null, flagEmoji(countryCodeOf(view))),
@@ -53,13 +56,24 @@ export default defineContentScript({
         } else {
           bar.append(h('span', { class: 'ip' }, '…'));
         }
+        const tools = h('span', { class: 'tools' });
+        if (expanded) {
+          const collapse = h('button', { class: 'x collapse', title: '收起' }, '收起 ▾');
+          collapse.addEventListener('click', (e) => {
+            e.stopPropagation();
+            expanded = false;
+            draw();
+          });
+          tools.append(collapse);
+        }
         const close = h('button', { class: 'x', title: '在此页面隐藏' }, '×');
         close.addEventListener('click', (e) => {
           e.stopPropagation();
           hiddenForPage = true;
           unmount();
         });
-        bar.append(close);
+        tools.append(close);
+        bar.append(tools);
         bar.addEventListener('click', () => {
           if (dragged) return;
           expanded = !expanded;

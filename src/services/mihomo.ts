@@ -1,10 +1,10 @@
-import { routesByHost, type MihomoConnections, type ObservedRoute } from '../core/mihomo';
+import { controllerUrl, routesByHost, type MihomoConnections, type ObservedRoute } from '../core/mihomo';
 
 export class MihomoError extends Error {}
 
 /** 读取 mihomo 当前连接，整理成"主机名 → 线路"。 */
 export async function fetchRoutes(baseUrl: string, secret: string): Promise<Map<string, ObservedRoute>> {
-  const url = baseUrl.replace(/\/+$/, '') + '/connections';
+  const url = controllerUrl(baseUrl) + '/connections';
   let res: Response;
   try {
     res = await fetch(url, {
@@ -22,7 +22,7 @@ export async function fetchRoutes(baseUrl: string, secret: string): Promise<Map<
 
 /** 设置页"测试连接"用。 */
 export async function testMihomo(baseUrl: string, secret: string): Promise<string> {
-  const base = baseUrl.replace(/\/+$/, '');
+  const base = controllerUrl(baseUrl);
   const res = await fetch(base + '/version', {
     headers: secret ? { Authorization: `Bearer ${secret}` } : {},
     signal: AbortSignal.timeout(3000),

@@ -41,3 +41,15 @@ export function routeLabel(route: Route): string {
   if (route.name === 'REJECT' || route.name === 'REJECT-DROP') return '已拦截';
   return route.name;
 }
+
+/**
+ * 把用户填写的外部控制地址（Clash 里显示的就是 `127.0.0.1:9097`，不带协议）
+ * 规范成可请求的 URL。空字符串原样返回，表示未配置。
+ */
+export function controllerUrl(input: string): string {
+  let s = input.trim().replace(/\/+$/, '');
+  if (!s) return '';
+  if (s.startsWith(':')) s = `127.0.0.1${s}`;
+  if (!/^https?:\/\//i.test(s)) s = `http://${s}`;
+  return s.replace(/^(https?:\/\/)0\.0\.0\.0(?=[:/]|$)/i, '$1127.0.0.1');
+}

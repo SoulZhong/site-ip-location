@@ -53,7 +53,7 @@ overlay.addEventListener('change', () => void saveSettings({ overlayEnabled: ove
 
 const help = h('div', { class: 'ipv-note' });
 help.innerHTML =
-  '在 Clash Verge 中打开 <b>设置 → 外部控制</b>，地址一般为 <code>http://127.0.0.1:9097</code>，密钥见同一处。' +
+  '在 Clash Verge 中打开 <b>设置 → 外部控制</b>，把“外部控制器监听地址”（如 <code>127.0.0.1:9097</code>）和密钥原样填到下面。' +
   '配置后插件才能知道每个域名走的是哪条线路，并显示线路分歧。留空则不使用。';
 
 document.getElementById('app')!.append(

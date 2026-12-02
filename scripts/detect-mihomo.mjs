@@ -97,8 +97,8 @@ async function main() {
       const r = await probe(url, secret);
       tried.push({ url, secret: mask(secret), result: r.ok ? `成功（${r.version}）` : r.reason });
       if (r.ok) {
-        console.log(`✔ 找到可用的 mihomo 接口：${url}  密钥：${mask(secret)}  版本：${r.version}`);
-        if (write) writeEnv(url, secret);
+        console.log(`✔ 找到可用的 mihomo 接口：${url.replace(/^http:\/\//, "")}  密钥：${mask(secret)}  版本：${r.version}`);
+        if (write) writeEnv(url.replace(/^http:\/\//, ''), secret);
         return 0;
       }
       if (r.reason === '连不上') break; // 端口不通，换密钥也没用

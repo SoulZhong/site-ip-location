@@ -44,3 +44,16 @@ describe('routesByHost', () => {
     expect(routeLabel({ name: 'JP 01', chain: ['Proxy', 'JP 01'] })).toBe('JP 01');
   });
 });
+
+describe('controllerUrl', () => {
+  it('不带协议时补上 http://', async () => {
+    const { controllerUrl } = await import('./mihomo');
+    expect(controllerUrl('127.0.0.1:9097')).toBe('http://127.0.0.1:9097');
+    expect(controllerUrl(' 127.0.0.1:9097/ ')).toBe('http://127.0.0.1:9097');
+    expect(controllerUrl(':9090')).toBe('http://127.0.0.1:9090');
+    expect(controllerUrl('0.0.0.0:9090')).toBe('http://127.0.0.1:9090');
+    expect(controllerUrl('http://127.0.0.1:9097')).toBe('http://127.0.0.1:9097');
+    expect(controllerUrl('https://clash.lan:9443')).toBe('https://clash.lan:9443');
+    expect(controllerUrl('')).toBe('');
+  });
+});

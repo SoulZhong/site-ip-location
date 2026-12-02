@@ -1,6 +1,6 @@
 import { browser } from 'wxt/browser';
 export interface Settings {
-  /** mihomo 外部控制接口地址，空字符串表示未配置 */
+  /** mihomo 外部控制接口地址，与 Clash 中显示的一致，如 `127.0.0.1:9097`（协议可省略）；空字符串表示未配置 */
   mihomoUrl: string;
   mihomoSecret: string;
   overlayEnabled: boolean;
@@ -17,7 +17,7 @@ export const DEFAULT_SETTINGS: Settings = {
   overlayEnabled: env.WXT_OVERLAY_ENABLED === 'true',
 };
 
-export const SUGGESTED_MIHOMO_URL = 'http://127.0.0.1:9097';
+export const SUGGESTED_MIHOMO_URL = '127.0.0.1:9097';
 
 const KEY = 'settings';
 

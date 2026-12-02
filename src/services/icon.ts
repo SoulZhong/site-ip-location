@@ -46,10 +46,14 @@ function render(cc: string): IconImages | null {
  * 国旗外加一圈浅色描边：亮色工具栏上几乎看不出来，暗色工具栏上能把深色国旗（如澳大利亚）衬出来。
  * 工具栏的明暗 Service Worker 无从得知，所以用一种两边都成立的画法。
  */
-const OUTLINE = 'rgba(255,255,255,0.9)';
+/**
+ * 描边只有 1 个像素：Retina 屏上工具栏用 32px 图，1px 就是半个点的细线；
+ * 普通屏用 16px 图，1px 已是最细，于是降低不透明度、只向上下左右扩，让它看起来更细。
+ */
+const OUTLINE: Record<number, string> = { 16: 'rgba(255,255,255,0.55)', 32: 'rgba(255,255,255,0.85)' };
 
 function compose(master: OffscreenCanvas, box: { x: number; y: number; w: number; h: number }, s: number): ImageData | null {
-  const o = s >= 32 ? 2 : 1; // 描边宽度
+  const o = 1; // 描边宽度（像素）
   const scale = (s - 2 * o) / Math.max(box.w, box.h);
   const [w, h] = [box.w * scale, box.h * scale];
 
@@ -67,11 +71,13 @@ function compose(master: OffscreenCanvas, box: { x: number; y: number; w: number
   // 国旗形状的纯色剪影，向四周各偏移一点叠起来，就是描边。
   sctx.drawImage(flag, 0, 0);
   sctx.globalCompositeOperation = 'source-in';
-  sctx.fillStyle = OUTLINE;
+  sctx.fillStyle = OUTLINE[s] ?? OUTLINE[32]!;
   sctx.fillRect(0, 0, s, s);
-  for (let dx = -o; dx <= o; dx++) {
-    for (let dy = -o; dy <= o; dy++) if (dx || dy) ctx.drawImage(silhouette, dx, dy);
-  }
+  const offsets: [number, number][] =
+    s >= 32
+      ? [[-o, 0], [o, 0], [0, -o], [0, o], [-o, -o], [o, -o], [-o, o], [o, o]]
+      : [[-o, 0], [o, 0], [0, -o], [0, o]];
+  for (const [dx, dy] of offsets) ctx.drawImage(silhouette, dx, dy);
   ctx.drawImage(flag, 0, 0);
   return ctx.getImageData(0, 0, s, s);
 }

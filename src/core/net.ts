@@ -58,3 +58,24 @@ export function countryFromName(name: string): string | undefined {
   }
   return undefined;
 }
+
+/** 从 IP 回显服务的响应（纯文本、JSON 或中文句子都行）里取出第一个 IP。 */
+export function extractIp(text: string): string | undefined {
+  for (const m of text.matchAll(/(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])/g)) {
+    if (m.slice(1, 5).every((o) => Number(o) <= 255)) return m[0];
+  }
+  for (const m of text.matchAll(/(?<![0-9a-f:])[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?![0-9a-f:])/gi)) {
+    if (isIpv6(m[0])) return m[0];
+  }
+  return undefined;
+}
+
+function isIpv6(s: string): boolean {
+  if (!/[0-9a-f]/i.test(s)) return false;
+  try {
+    new URL(`http://[${s}]/`);
+    return true;
+  } catch {
+    return false;
+  }
+}

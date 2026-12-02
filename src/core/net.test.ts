@@ -34,3 +34,16 @@ describe('countryFromName', () => {
     expect(countryFromName('US-01')).toBeUndefined();
   });
 });
+
+describe('extractIp', () => {
+  it('从各种回显格式中取出 IP', async () => {
+    const { extractIp } = await import('./net');
+    expect(extractIp('223.70.160.239\n')).toBe('223.70.160.239');
+    expect(extractIp('当前 IP：223.70.160.239  来自于：中国 北京')).toBe('223.70.160.239');
+    expect(extractIp('{"ret":"ok","data":{"ip":"1.2.3.4","location":["中国"]}}')).toBe('1.2.3.4');
+    expect(extractIp('Current IP Address: 8.8.8.8')).toBe('8.8.8.8');
+    expect(extractIp('2001:db8::1')).toBe('2001:db8::1');
+    expect(extractIp('version 1.2.3.400')).toBeUndefined();
+    expect(extractIp('<html>403</html>')).toBeUndefined();
+  });
+});

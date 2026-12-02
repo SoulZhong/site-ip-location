@@ -3,6 +3,9 @@ export type Confidence = 'confirmed' | 'high' | 'speculative' | 'unconfirmed';
 
 export type IpVersion = 4 | 6;
 
+/** 目标地区：服务器在中国大陆（CN）还是其他地方（INTL）。 */
+export type Region = 'CN' | 'INTL';
+
 /** 线路：一个主机名的流量最终经过的出口（直连或某个代理节点）。 */
 export interface Route {
   /** 最终出口的名字，即 mihomo chains[0]，如 "DIRECT"、"🇺🇸 US 01"。作为线路的唯一标识。 */

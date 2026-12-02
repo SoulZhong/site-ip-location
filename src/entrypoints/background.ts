@@ -6,7 +6,7 @@ import {
   badgeFor,
   computeDivergence,
   decide,
-  nodeBookGet,
+  nodeBookLookup,
   nodeBookLearn,
   traceCacheValid,
   type EchoResult,
@@ -16,12 +16,13 @@ import {
 import { PORT_NAME, type ClientMessage, type ServerMessage } from '../core/messages';
 import type { ObservedRoute } from '../core/mihomo';
 import { countryFromName, ipVersion, isLocalHost, isWebUrl } from '../core/net';
-import type { CdnEdge, IpLocation, Route, TraceResult } from '../core/types';
+import type { CdnEdge, IpLocation, Region, Route, TraceResult } from '../core/types';
 import { CONFIDENCE_LABEL, countryCodeOf, edgeMismatch, type DivergenceView, type ReadyView, type TabView } from '../core/view';
 import { flagIcon } from '../services/icon';
 import { ipApiProvider, locateCached, rememberLocation } from '../services/geo';
 import { fetchRoutes, MihomoError } from '../services/mihomo';
 import { loadSettings, onSettingsChanged, type Settings } from '../services/settings';
+import { runProbes } from '../services/probes';
 import { fetchTrace } from '../services/trace';
 
 /** 通用出口 IP 的缓存时间：它只是兜底，没必要每次都查。 */
@@ -43,6 +44,8 @@ interface State {
   hostInfo: Record<string, { cf: boolean; edge?: CdnEdge }>;
   /** 各主机名最近一次在 mihomo 中看到的线路 */
   routes: Record<string, Route>;
+  /** 各主机名在 mihomo 中看到的服务器真实 IP（用于判断服务器在国内还是海外） */
+  remoteIps: Record<string, string>;
   nodeBook: NodeBook;
   traceCache: Record<string, TraceCacheEntry>;
   /** trace 请求失败的时间，避免反复请求 */
@@ -53,7 +56,7 @@ interface State {
 }
 
 const SESSION_KEY = 'state';
-let state: State = { tabs: {}, hostInfo: {}, routes: {}, nodeBook: {}, traceCache: {}, traceFailedAt: {}, views: {} };
+let state: State = { tabs: {}, hostInfo: {}, routes: {}, remoteIps: {}, nodeBook: {}, traceCache: {}, traceFailedAt: {}, views: {} };
 let settings: Settings;
 
 const ready = (async () => {
@@ -62,10 +65,14 @@ const ready = (async () => {
   settings = await loadSettings();
 })();
 
+/** 有改动后 500ms 内写出；不因后续改动而推迟，否则请求不断的页面会一直写不进去。 */
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
 function persistSoon(): void {
-  clearTimeout(persistTimer);
-  persistTimer = setTimeout(() => void browser.storage.session.set({ [SESSION_KEY]: state }), 500);
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = undefined;
+    void browser.storage.session.set({ [SESSION_KEY]: state });
+  }, 500);
 }
 
 // ---------- 订阅者（弹窗、浮层） ----------
@@ -176,7 +183,10 @@ function mihomoConfigured(): boolean {
 /** 读一次 mihomo 连接，合并到 state.routes，并返回这一次看到的结果。 */
 async function pollRoutes(): Promise<Map<string, ObservedRoute>> {
   const fresh = await fetchRoutes(settings.mihomoUrl, settings.mihomoSecret);
-  for (const [host, o] of fresh) state.routes[host] = o.route;
+  for (const [host, o] of fresh) {
+    state.routes[host] = o.route;
+    if (o.remoteIp) state.remoteIps[host] = o.remoteIp;
+  }
   persistSoon();
   return fresh;
 }
@@ -208,13 +218,44 @@ async function getEcho(force: boolean): Promise<EchoResult | undefined> {
     if (mihomoConfigured()) {
       // 查询刚发出，连接通常还在；只认这一次看到的线路，不用旧记录。
       route = (await pollRoutes().catch(() => undefined))?.get(geo.host)?.route;
-      if (route) state.nodeBook = nodeBookLearn(state.nodeBook, route.name, ip, now);
+      if (route) state.nodeBook = nodeBookLearn(state.nodeBook, route.name, 'INTL', ip, now);
     }
     state.echo = { ip, location, at: now, ...(route ? { route } : {}) };
     return state.echo;
   } catch {
     return undefined;
   }
+}
+
+/** 探针最短间隔：线路-IP 记录有 30 分钟有效期，没必要频繁探测。 */
+const PROBE_INTERVAL_MS = 60 * 1000;
+let lastProbeAt = 0;
+
+/**
+ * 请求一组 IP 回显探针，再看它们各自走了哪条线路，记下"线路 → 出口 IP"。
+ * 用于 ip-api 走的线路与目标线路不同的情况，比如主域名直连、查询服务却走了代理。
+ */
+async function probeRoutes(force: boolean): Promise<void> {
+  const now = Date.now();
+  if (!force && now - lastProbeAt < PROBE_INTERVAL_MS) return;
+  lastProbeAt = now;
+  const results = await runProbes();
+  if (results.length === 0) return;
+  const fresh = await pollRoutes().catch(() => undefined);
+  if (!fresh) return;
+  for (const { host, ip, region } of results) {
+    const route = fresh.get(host)?.route;
+    if (route) state.nodeBook = nodeBookLearn(state.nodeBook, route.name, region, ip, Date.now());
+  }
+}
+
+/** 主机名的服务器在国内还是海外；拿不到服务器 IP 或查不到位置时返回 undefined。 */
+async function siteRegion(host: string): Promise<Region | undefined> {
+  const ip = state.remoteIps[host];
+  if (!ip) return undefined;
+  const loc = await locateCached(geo, ip).catch(() => undefined);
+  if (!loc?.countryCode) return undefined;
+  return loc.countryCode.toUpperCase() === 'CN' ? 'CN' : 'INTL';
 }
 
 async function evaluate(tabId: number, force: boolean): Promise<void> {
@@ -256,21 +297,44 @@ async function evaluate(tabId: number, force: boolean): Promise<void> {
   const edge = state.hostInfo[host]?.edge;
   const trace = state.hostInfo[host]?.cf ? await getTrace(host, primaryRoute?.name, force) : undefined;
   const now = Date.now();
-  if (trace && primaryRoute) state.nodeBook = nodeBookLearn(state.nodeBook, primaryRoute.name, trace.ip, now);
+  if (trace && primaryRoute) {
+    const region = edge?.countryCode === 'CN' ? 'CN' : 'INTL';
+    state.nodeBook = nodeBookLearn(state.nodeBook, primaryRoute.name, region, trace.ip, now);
+  }
 
   // 3. 通用出口 IP（只在没有 trace 时才需要）
   const echo = trace ? undefined : await getEcho(force);
+
+  // 4. 还不知道出口 IP 的线路（主域名的，以及分歧线路的），用探针补上
+  if (mihomoOk) {
+    const missing = (name: string) => nodeBookLookup(state.nodeBook, name, undefined, Date.now()).candidates.length === 0;
+    const primaryMissing = !trace && primaryRoute !== undefined && missing(primaryRoute.name);
+    const groupsMissing = computeDivergence(host, primaryRoute, tab.hosts, (h) => state.routes[h]).groups.some((g) =>
+      missing(g.route.name),
+    );
+    if (primaryMissing || groupsMissing) await probeRoutes(force);
+  }
+  if (stale()) return;
+
+  // 主域名线路的出口 IP：国内外出口不同时，按服务器所在地区取
+  let primaryRegion: Region | undefined;
+  let primaryLookup = primaryRoute ? nodeBookLookup(state.nodeBook, primaryRoute.name, undefined, Date.now()) : undefined;
+  if (!trace && primaryRoute && primaryLookup && !primaryLookup.ip && primaryLookup.candidates.length > 1) {
+    primaryRegion = await siteRegion(host);
+    if (primaryRegion) primaryLookup = nodeBookLookup(state.nodeBook, primaryRoute.name, primaryRegion, Date.now());
+  }
   if (stale()) return;
 
   const decision = decide({
     ...(trace ? { trace } : {}),
     ...(primaryRoute ? { primaryRoute } : {}),
-    ...(primaryRoute ? { nodeIp: nodeBookGet(state.nodeBook, primaryRoute.name, now) } : {}),
-    ...(echo ? { echo } : {}),
+    ...(primaryLookup?.ip ? { nodeIp: primaryLookup.ip } : {}),
+    // 查询服务的线路只代表去海外的出口，与主域名比对线路交给上面的按地区查找；这里只当兜底的通用出口 IP。
+    ...(echo ? { echo: { ip: echo.ip } } : {}),
     ...(edge ? { edge } : {}),
   });
 
-  // 4. IP 位置
+  // 5. IP 位置
   let location: IpLocation | undefined;
   let locationError: string | undefined;
   if (decision.ip) {
@@ -282,16 +346,21 @@ async function evaluate(tabId: number, force: boolean): Promise<void> {
     }
   }
 
-  // 5. 线路分歧
+  // 6. 线路分歧
   let divergence: DivergenceView | undefined;
   if (mihomoOk) {
     const d = computeDivergence(host, primaryRoute, tab.hosts, (h) => state.routes[h]);
     const routeIps: DivergenceView['routeIps'] = {};
     for (const g of d.groups) {
-      const ip = nodeBookGet(state.nodeBook, g.route.name, now);
-      if (!ip) continue;
-      const loc = await locateCached(geo, ip).catch(() => undefined);
-      routeIps[g.route.name] = { ip, ...(loc ? { location: loc } : {}) };
+      const found = nodeBookLookup(state.nodeBook, g.route.name, undefined, Date.now());
+      const list = found.ip ? [{ ip: found.ip }] : found.candidates;
+      if (list.length === 0) continue;
+      routeIps[g.route.name] = await Promise.all(
+        list.map(async (c) => {
+          const loc = await locateCached(geo, c.ip).catch(() => undefined);
+          return { ...c, ...(loc ? { location: loc } : {}) };
+        }),
+      );
     }
     divergence = { ...d, routeIps };
   }
@@ -309,6 +378,8 @@ async function evaluate(tabId: number, force: boolean): Promise<void> {
     ...(location ? { location } : {}),
     ...(locationError ? { locationError } : {}),
     ...(primaryRoute ? { route: primaryRoute } : {}),
+    ...(primaryRegion ? { siteRegion: primaryRegion } : {}),
+    ...(!decision.ip && primaryLookup && primaryLookup.candidates.length > 1 ? { ipCandidates: primaryLookup.candidates } : {}),
     ...(routeCountry ? { routeCountry } : {}),
     ...(edge ? { edge } : {}),
     edgeMismatch: edgeMismatch(edge, location),

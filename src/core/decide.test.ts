@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  NODE_IP_TTL_MS, TRACE_TTL_MS, badgeFor, computeDivergence, decide, nodeBookGet, nodeBookLearn, traceCacheValid,
+  NODE_IP_TTL_MS, TRACE_TTL_MS, badgeFor, computeDivergence, decide, nodeBookLearn, nodeBookLookup, traceCacheValid,
 } from './decide';
 import type { Route } from './types';
 
@@ -42,11 +42,34 @@ describe('decide', () => {
 
 describe('线路-IP 记录', () => {
   it('30 分钟后过期，学习时清理过期条目', () => {
-    let book = nodeBookLearn({}, 'US', '1.1.1.1', 0);
-    expect(nodeBookGet(book, 'US', NODE_IP_TTL_MS - 1)).toBe('1.1.1.1');
-    expect(nodeBookGet(book, 'US', NODE_IP_TTL_MS)).toBeUndefined();
-    book = nodeBookLearn(book, 'JP', '2.2.2.2', NODE_IP_TTL_MS);
+    let book = nodeBookLearn({}, 'US', 'INTL', '1.1.1.1', 0);
+    expect(nodeBookLookup(book, 'US', 'INTL', NODE_IP_TTL_MS - 1).ip).toBe('1.1.1.1');
+    expect(nodeBookLookup(book, 'US', 'INTL', NODE_IP_TTL_MS).ip).toBeUndefined();
+    book = nodeBookLearn(book, 'JP', 'INTL', '2.2.2.2', NODE_IP_TTL_MS);
     expect(Object.keys(book)).toEqual(['JP']);
+  });
+
+  it('按目标地区区分：直连去国内和去海外的出口可以不同', () => {
+    let book = nodeBookLearn({}, 'DIRECT', 'CN', '223.70.160.239', 0);
+    book = nodeBookLearn(book, 'DIRECT', 'INTL', '138.75.41.69', 0);
+    expect(nodeBookLookup(book, 'DIRECT', 'CN', 1).ip).toBe('223.70.160.239');
+    expect(nodeBookLookup(book, 'DIRECT', 'INTL', 1).ip).toBe('138.75.41.69');
+  });
+
+  it('不知道目标地区且各地区 IP 不同时，不猜，只给候选', () => {
+    let book = nodeBookLearn({}, 'DIRECT', 'CN', '223.70.160.239', 0);
+    book = nodeBookLearn(book, 'DIRECT', 'INTL', '138.75.41.69', 0);
+    expect(nodeBookLookup(book, 'DIRECT', undefined, 1)).toEqual({
+      candidates: [{ region: 'CN', ip: '223.70.160.239' }, { region: 'INTL', ip: '138.75.41.69' }],
+    });
+  });
+
+  it('只记录过一个地区，或各地区 IP 相同时，视为这条线路只有一个出口', () => {
+    const one = nodeBookLearn({}, 'US', 'INTL', '1.1.1.1', 0);
+    expect(nodeBookLookup(one, 'US', 'CN', 1).ip).toBe('1.1.1.1');
+    expect(nodeBookLookup(one, 'US', undefined, 1).ip).toBe('1.1.1.1');
+    const same = nodeBookLearn(one, 'US', 'CN', '1.1.1.1', 0);
+    expect(nodeBookLookup(same, 'US', undefined, 1).ip).toBe('1.1.1.1');
   });
 });
 

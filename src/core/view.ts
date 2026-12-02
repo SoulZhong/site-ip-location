@@ -1,5 +1,5 @@
 import type { Divergence, Source } from './decide';
-import type { CdnEdge, Confidence, IpLocation, IpVersion, Route } from './types';
+import type { CdnEdge, Confidence, IpLocation, IpVersion, Region, Route } from './types';
 
 /** 后台算好、交给弹窗和浮层渲染的一份完整结果。 */
 export type TabView =
@@ -20,6 +20,10 @@ export interface ReadyView {
   /** 位置查询失败时的说明 */
   locationError?: string;
   route?: Route;
+  /** 主域名服务器所在地区（需要按地区区分出口时才会判断） */
+  siteRegion?: Region;
+  /** 主域名线路去国内、去海外的出口 IP 不同，又判断不出服务器地区时的候选 */
+  ipCandidates?: { region: Region; ip: string }[];
   /** 从线路名中的国旗读出的国家代码，只在不知道 IP 时用作推测 */
   routeCountry?: string;
   edge?: CdnEdge;
@@ -32,8 +36,8 @@ export interface ReadyView {
 }
 
 export interface DivergenceView extends Divergence {
-  /** 各分歧线路的出口 IP 与位置（来自线路-IP 记录，可能没有） */
-  routeIps: Record<string, { ip: string; location?: IpLocation }>;
+  /** 各分歧线路的出口 IP 与位置（来自线路-IP 记录，可能没有）；国内外出口不同时有多条，并标明地区 */
+  routeIps: Record<string, { ip: string; region?: Region; location?: IpLocation }[]>;
 }
 
 export const CONFIDENCE_LABEL: Record<Confidence, string> = {
@@ -42,6 +46,8 @@ export const CONFIDENCE_LABEL: Record<Confidence, string> = {
   speculative: '推测',
   unconfirmed: '未确认',
 };
+
+export const REGION_LABEL: Record<Region, string> = { CN: '国内', INTL: '海外' };
 
 export const SOURCE_LABEL: Record<Source, string> = {
   trace: '由该网站的 Cloudflare 节点直接返回',

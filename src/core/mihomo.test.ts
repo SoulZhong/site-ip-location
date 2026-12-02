@@ -34,6 +34,19 @@ describe('routesByHost', () => {
     expect([...m.keys()].sort()).toEqual(['1.1.1.1', 'sniffed.com']);
   });
 
+  it('记下服务器真实 IP，忽略 fake-ip', () => {
+    const m = routesByHost({
+      connections: [
+        { chains: ['DIRECT'], metadata: { host: 'a.cn', destinationIP: '198.18.0.5', remoteDestination: '220.181.1.1' } },
+        { chains: ['DIRECT'], metadata: { host: 'b.cn', destinationIP: '198.18.0.6' } },
+        { chains: ['US'], metadata: { host: 'c.com', destinationIP: '1.2.3.4' } },
+      ],
+    });
+    expect(m.get('a.cn')?.remoteIp).toBe('220.181.1.1');
+    expect(m.get('b.cn')?.remoteIp).toBeUndefined();
+    expect(m.get('c.com')?.remoteIp).toBe('1.2.3.4');
+  });
+
   it('connections 为 null 时返回空', () => {
     expect(routesByHost({ connections: null }).size).toBe(0);
   });

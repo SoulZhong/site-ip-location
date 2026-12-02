@@ -1,7 +1,7 @@
 import { routeLabel } from '../core/mihomo';
 import { flagEmoji } from '../core/net';
 import type { Confidence, IpLocation } from '../core/types';
-import { CONFIDENCE_LABEL, SOURCE_LABEL, countryCodeOf, type ReadyView, type TabView } from '../core/view';
+import { CONFIDENCE_LABEL, REGION_LABEL, SOURCE_LABEL, countryCodeOf, type ReadyView, type TabView } from '../core/view';
 
 export { countryCodeOf };
 
@@ -120,10 +120,20 @@ export function renderView(view: TabView | undefined, opts: RenderOptions = {}):
       h('span', null, `${CONFIDENCE_LABEL[view.confidence]} · ${SOURCE_LABEL[view.source]}`)),
   );
   if (view.locationError) root.append(h('div', { class: 'ipv-note' }, view.locationError));
+  if (view.ipCandidates?.length) {
+    root.append(
+      h('div', { class: 'ipv-warn' },
+        `这条线路去国内和去海外的出口 IP 不同（${view.ipCandidates.map((c) => `${REGION_LABEL[c.region]} ${c.ip}`).join('，')}），` +
+          '但判断不出该网站服务器在哪，所以无法确定它看到的是哪一个。'),
+    );
+  }
 
   // 线路与 CDN
   const details = h('div', { class: 'ipv-section' });
   if (view.route) details.append(h('div', { class: 'ipv-row' }, h('span', null, '线路'), h('span', null, view.route.chain.join(' → '))));
+  if (view.siteRegion) {
+    details.append(h('div', { class: 'ipv-row' }, h('span', null, '服务器'), h('span', null, `${REGION_LABEL[view.siteRegion]}（按该地区的出口 IP 判断）`)));
+  }
   if (view.edge) {
     details.append(
       h('div', { class: 'ipv-row' }, h('span', null, 'CDN 机房'),
@@ -158,16 +168,22 @@ function renderDivergence(view: ReadyView): HTMLElement {
     sec.append(h('div', { class: 'ipv-title' }, '线路分歧'), h('div', { class: 'ipv-note' }, '没有发现走其他线路的关联域名。'));
   }
   for (const g of d.groups) {
-    const ipInfo = d.routeIps[g.route.name];
-    const right = ipInfo
-      ? `${flagEmoji(ipInfo.location?.countryCode)} ${ipInfo.ip}${ipInfo.location ? ' · ' + locationText(ipInfo.location) : ''}`
-      : 'IP 未知';
+    const ips = d.routeIps[g.route.name] ?? [];
+    const right = h('span', { class: 'ipv-sub' });
+    if (ips.length === 0) right.append('IP 未知');
+    for (const c of ips) {
+      right.append(
+        h('div', null,
+          `${c.region && ips.length > 1 ? REGION_LABEL[c.region] + ' ' : ''}${flagEmoji(c.location?.countryCode)} ${c.ip}` +
+            (c.location ? ' · ' + locationText(c.location) : '')),
+      );
+    }
     const list = h('ul', { class: 'ipv-hosts' });
     for (const host of g.hosts) list.append(h('li', null, host));
     sec.append(
       h('div', { class: 'ipv-group' },
         h('div', { class: 'ipv-group-head' }, h('span', { class: 'ipv-route', title: g.route.chain.join(' → ') }, routeLabel(g.route)),
-          h('span', { class: 'ipv-sub' }, right)),
+          right),
         list),
     );
   }

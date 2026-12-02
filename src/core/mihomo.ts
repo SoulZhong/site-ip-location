@@ -8,11 +8,13 @@ export interface MihomoConnections {
 export interface MihomoConnection {
   start?: string;
   chains?: string[];
-  metadata?: { host?: string; sniffHost?: string; destinationIP?: string };
+  metadata?: { host?: string; sniffHost?: string; destinationIP?: string; remoteDestination?: string };
 }
 
 export interface ObservedRoute {
   route: Route;
+  /** mihomo 实际连接的服务器 IP（直连时才有；fake-ip 段的不算） */
+  remoteIp?: string;
   /** 该连接的建立时间（毫秒） */
   start: number;
 }
@@ -31,9 +33,17 @@ export function routesByHost(data: MihomoConnections): Map<string, ObservedRoute
     const prev = out.get(host);
     if (prev && prev.start > start) continue;
     // mihomo 的 chains 是"节点在前、策略组在后"，这里反过来，外层在前。
-    out.set(host, { route: { name: chains[0]!, chain: [...chains].reverse() }, start });
+    const remoteIp = [c.metadata?.remoteDestination, c.metadata?.destinationIP].find(
+      (ip) => ip && !isFakeIp(ip) && ip !== host,
+    );
+    out.set(host, { route: { name: chains[0]!, chain: [...chains].reverse() }, start, ...(remoteIp ? { remoteIp } : {}) });
   }
   return out;
+}
+
+/** mihomo fake-ip 模式使用的 198.18.0.0/15 */
+function isFakeIp(ip: string): boolean {
+  return /^198\.1[89]\./.test(ip);
 }
 
 export function routeLabel(route: Route): string {

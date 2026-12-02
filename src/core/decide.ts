@@ -1,4 +1,4 @@
-import type { CdnEdge, Confidence, Route, TraceResult } from './types';
+import type { CdnEdge, Confidence, Region, Route, TraceResult } from './types';
 
 export const NODE_IP_TTL_MS = 30 * 60 * 1000;
 export const TRACE_TTL_MS = 5 * 60 * 1000;
@@ -51,18 +51,48 @@ export function decide(input: DecideInput): Decision {
 
 // ---------- 线路-IP 记录 ----------
 
-export type NodeBook = Record<string, { ip: string; at: number }>;
+/**
+ * 线路-IP 记录，按目标地区分开记：同一条线路去国内和去海外的出口 IP 可能不同
+ * （例如上游路由器还有一层分流，"直连"去海外时从另一个出口出去）。
+ */
+export type NodeBook = Record<string, Partial<Record<Region, { ip: string; at: number }>>>;
 
-export function nodeBookGet(book: NodeBook, routeName: string, now: number): string | undefined {
-  const e = book[routeName];
-  return e && now - e.at < NODE_IP_TTL_MS ? e.ip : undefined;
+export interface NodeIpLookup {
+  /** 能确定时的出口 IP */
+  ip?: string;
+  /** 该线路所有未过期的记录；ip 为空且有多个不同 IP 时，说明出口取决于目标地区 */
+  candidates: { region: Region; ip: string }[];
+}
+
+/**
+ * 查某条线路去往某地区时的出口 IP。
+ * - 知道地区且有该地区记录：直接用；
+ * - 只记录过一个地区，或各地区 IP 相同：认为这条线路只有一个出口；
+ * - 各地区 IP 不同又不知道目标地区：不猜，返回候选。
+ */
+export function nodeBookLookup(book: NodeBook, routeName: string, region: Region | undefined, now: number): NodeIpLookup {
+  const entry = book[routeName] ?? {};
+  const candidates = (Object.keys(entry) as Region[])
+    .filter((r) => now - entry[r]!.at < NODE_IP_TTL_MS)
+    .sort()
+    .map((r) => ({ region: r, ip: entry[r]!.ip }));
+  if (region) {
+    const hit = candidates.find((c) => c.region === region);
+    if (hit) return { ip: hit.ip, candidates };
+  }
+  const distinct = new Set(candidates.map((c) => c.ip));
+  return distinct.size === 1 ? { ip: candidates[0]!.ip, candidates } : { candidates };
 }
 
 /** 返回新的记录表，同时清掉过期条目。 */
-export function nodeBookLearn(book: NodeBook, routeName: string, ip: string, now: number): NodeBook {
+export function nodeBookLearn(book: NodeBook, routeName: string, region: Region, ip: string, now: number): NodeBook {
   const next: NodeBook = {};
-  for (const [k, v] of Object.entries(book)) if (now - v.at < NODE_IP_TTL_MS) next[k] = v;
-  next[routeName] = { ip, at: now };
+  for (const [name, regions] of Object.entries(book)) {
+    for (const [r, v] of Object.entries(regions) as [Region, { ip: string; at: number }][]) {
+      if (now - v.at < NODE_IP_TTL_MS) (next[name] ??= {})[r] = v;
+    }
+  }
+  (next[routeName] ??= {})[region] = { ip, at: now };
   return next;
 }
 

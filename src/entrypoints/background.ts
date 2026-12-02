@@ -208,7 +208,16 @@ async function getTrace(host: string, routeName: string | undefined, force: bool
   return result;
 }
 
-async function getEcho(force: boolean): Promise<EchoResult | undefined> {
+let echoing: Promise<EchoResult | undefined> | undefined;
+
+/** 同一时间只发一个通用出口查询，并发的评估共用它的结果。 */
+function getEcho(force: boolean): Promise<EchoResult | undefined> {
+  if (echoing) return echoing;
+  echoing = fetchEcho(force).finally(() => (echoing = undefined));
+  return echoing;
+}
+
+async function fetchEcho(force: boolean): Promise<EchoResult | undefined> {
   const now = Date.now();
   if (!force && state.echo && now - state.echo.at < ECHO_TTL_MS) return state.echo;
   try {
@@ -235,17 +244,38 @@ let lastProbeAt = 0;
  * 请求一组 IP 回显探针，再看它们各自走了哪条线路，记下"线路 → 出口 IP"。
  * 用于 ip-api 走的线路与目标线路不同的情况，比如主域名直连、查询服务却走了代理。
  */
+let probing: Promise<void> | undefined;
+
+/**
+ * 正在探测时直接等那一轮结束，而不是因"刚探测过"跳过：
+ * 否则页面加载中连续触发的第二次评估会在探测结果回来之前就给出"IP 未知"。
+ */
 async function probeRoutes(force: boolean): Promise<void> {
+  if (probing) return probing;
   const now = Date.now();
   if (!force && now - lastProbeAt < PROBE_INTERVAL_MS) return;
   lastProbeAt = now;
-  const results = await runProbes();
-  if (results.length === 0) return;
-  const fresh = await pollRoutes().catch(() => undefined);
-  if (!fresh) return;
-  for (const { host, ip, region } of results) {
-    const route = fresh.get(host)?.route;
-    if (route) state.nodeBook = nodeBookLearn(state.nodeBook, route.name, region, ip, Date.now());
+  probing = (async () => {
+    const results = await runProbes();
+    if (results.length === 0) return;
+    const fresh = await pollRoutes().catch(() => undefined);
+    if (!fresh) return;
+    let learned = false;
+    for (const { host, ip, region } of results) {
+      const route = fresh.get(host)?.route;
+      if (!route) continue;
+      state.nodeBook = nodeBookLearn(state.nodeBook, route.name, region, ip, Date.now());
+      learned = true;
+    }
+    if (learned) reevaluateUnknown();
+  })().finally(() => (probing = undefined));
+  return probing;
+}
+
+/** 学到新的线路出口 IP 后，让还显示"IP 未知"的标签页重新算一次。 */
+function reevaluateUnknown(): void {
+  for (const [id, v] of Object.entries(state.views)) {
+    if (v.kind === 'ready' && !v.loading && !v.ip && v.route) scheduleEvaluate(Number(id), 100);
   }
 }
 

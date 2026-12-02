@@ -1,7 +1,7 @@
 import { flagEmoji } from '../core/net';
 
 /**
- * 把国旗画成工具栏图标：保持国旗本身的长宽比，横向撑满、上下居中。
+ * 把国旗画成工具栏图标：保持国旗本身的长宽比，横向撑满、上下居中，外加浅色描边。
  * 系统字体画不出彩色国旗时（例如 Windows 没有国旗 emoji）返回 null，由调用方退回文字角标。
  */
 export type IconImages = Record<number, ImageData>;
@@ -35,16 +35,45 @@ function render(cc: string): IconImages | null {
 
   const out: IconImages = {};
   for (const s of SIZES) {
-    const canvas = new OffscreenCanvas(s, s);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    const scale = s / Math.max(box.w, box.h);
-    const [w, h] = [box.w * scale, box.h * scale];
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(master, box.x, box.y, box.w, box.h, (s - w) / 2, (s - h) / 2, w, h);
-    out[s] = ctx.getImageData(0, 0, s, s);
+    const img = compose(master, box, s);
+    if (!img) return null;
+    out[s] = img;
   }
   return out;
+}
+
+/**
+ * 国旗外加一圈浅色描边：亮色工具栏上几乎看不出来，暗色工具栏上能把深色国旗（如澳大利亚）衬出来。
+ * 工具栏的明暗 Service Worker 无从得知，所以用一种两边都成立的画法。
+ */
+const OUTLINE = 'rgba(255,255,255,0.9)';
+
+function compose(master: OffscreenCanvas, box: { x: number; y: number; w: number; h: number }, s: number): ImageData | null {
+  const o = s >= 32 ? 2 : 1; // 描边宽度
+  const scale = (s - 2 * o) / Math.max(box.w, box.h);
+  const [w, h] = [box.w * scale, box.h * scale];
+
+  const flag = new OffscreenCanvas(s, s);
+  const fctx = flag.getContext('2d');
+  const silhouette = new OffscreenCanvas(s, s);
+  const sctx = silhouette.getContext('2d');
+  const canvas = new OffscreenCanvas(s, s);
+  const ctx = canvas.getContext('2d');
+  if (!fctx || !sctx || !ctx) return null;
+
+  fctx.imageSmoothingQuality = 'high';
+  fctx.drawImage(master, box.x, box.y, box.w, box.h, (s - w) / 2, (s - h) / 2, w, h);
+
+  // 国旗形状的纯色剪影，向四周各偏移一点叠起来，就是描边。
+  sctx.drawImage(flag, 0, 0);
+  sctx.globalCompositeOperation = 'source-in';
+  sctx.fillStyle = OUTLINE;
+  sctx.fillRect(0, 0, s, s);
+  for (let dx = -o; dx <= o; dx++) {
+    for (let dy = -o; dy <= o; dy++) if (dx || dy) ctx.drawImage(silhouette, dx, dy);
+  }
+  ctx.drawImage(flag, 0, 0);
+  return ctx.getImageData(0, 0, s, s);
 }
 
 /** 不透明像素的最小外接矩形，即国旗本身的范围。 */

@@ -48,10 +48,12 @@ interface State {
   /** trace 请求失败的时间，避免反复请求 */
   traceFailedAt: Record<string, number>;
   echo?: EchoResult & { at: number; location: IpLocation };
+  /** 每个标签页最近一次的结果。Service Worker 闲置被回收后，打开弹窗时可直接展示，不必重新查询。 */
+  views: Record<number, TabView>;
 }
 
 const SESSION_KEY = 'state';
-let state: State = { tabs: {}, hostInfo: {}, routes: {}, nodeBook: {}, traceCache: {}, traceFailedAt: {} };
+let state: State = { tabs: {}, hostInfo: {}, routes: {}, nodeBook: {}, traceCache: {}, traceFailedAt: {}, views: {} };
 let settings: Settings;
 
 const ready = (async () => {
@@ -68,11 +70,11 @@ function persistSoon(): void {
 
 // ---------- 订阅者（弹窗、浮层） ----------
 
-const views = new Map<number, TabView>();
 const subscribers = new Map<number, Set<Browser.runtime.Port>>();
 
 function publish(tabId: number, view: TabView): void {
-  views.set(tabId, view);
+  state.views[tabId] = view;
+  persistSoon();
   const msg: ServerMessage = { type: 'view', view };
   for (const port of subscribers.get(tabId) ?? []) {
     try {
@@ -129,15 +131,42 @@ function toolbarTitle(view: TabView): string {
 const generation = new Map<number, number>();
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 
+/** 首次排队后最多等这么久就一定执行，避免页面不停加载新域名时评估被无限推迟。 */
+const MAX_WAIT_MS = 3000;
+const firstScheduledAt = new Map<number, number>();
+
 function scheduleEvaluate(tabId: number, delay: number): void {
+  const now = Date.now();
+  const first = firstScheduledAt.get(tabId) ?? now;
+  firstScheduledAt.set(tabId, first);
   clearTimeout(timers.get(tabId));
   timers.set(
     tabId,
-    setTimeout(() => {
-      timers.delete(tabId);
-      void evaluate(tabId, false);
-    }, delay),
+    setTimeout(
+      () => {
+        timers.delete(tabId);
+        firstScheduledAt.delete(tabId);
+        void evaluate(tabId, false);
+      },
+      Math.max(0, Math.min(delay, first + MAX_WAIT_MS - now)),
+    ),
   );
+}
+
+/** 这个标签页是否还没有与当前页面对应的、完整的结果。 */
+function needsEvaluate(tabId: number): boolean {
+  const v = state.views[tabId];
+  const tab = state.tabs[tabId];
+  if (!v || v.kind === 'idle' || !tab) return true;
+  if (v.kind === 'ready') return v.loading || v.host !== tab.host;
+  if (v.kind === 'local') return v.host !== tab.host;
+  return false;
+}
+
+function resetTab(tabId: number, url: string): void {
+  const host = hostOf(url);
+  state.tabs[tabId] = { url, host, hosts: host ? [host] : [] };
+  persistSoon();
 }
 
 function mihomoConfigured(): boolean {
@@ -201,7 +230,7 @@ async function evaluate(tabId: number, force: boolean): Promise<void> {
   if (isLocalHost(host)) return publish(tabId, { kind: 'local', host });
 
   // 先把"加载中"推出去，同一主机名时保留上一次的结果，避免闪烁。
-  const prev = views.get(tabId);
+  const prev = state.views[tabId];
   if (prev?.kind === 'ready' && prev.host === host) publish(tabId, { ...prev, loading: true });
   else
     publish(tabId, {
@@ -305,9 +334,7 @@ export default defineBackground(() => {
   browser.webNavigation.onCommitted.addListener((d) => {
     if (d.frameId !== 0) return;
     void ready.then(() => {
-      const host = hostOf(d.url);
-      state.tabs[d.tabId] = { url: d.url, host, hosts: host ? [host] : [] };
-      persistSoon();
+      resetTab(d.tabId, d.url);
       // 稍等片刻，让页面的连接出现在 mihomo 连接列表里。
       scheduleEvaluate(d.tabId, 600);
     });
@@ -361,10 +388,22 @@ export default defineBackground(() => {
     ['responseHeaders'],
   );
 
+  // 兜底：预渲染、从缓存恢复等情况下可能收不到 onCommitted，页面加载完成时补一次。
+  browser.tabs.onUpdated.addListener((tabId, info, tab) => {
+    if (info.status !== 'complete' || !tab.url) return;
+    const url = tab.url;
+    void ready.then(() => {
+      const known = state.tabs[tabId];
+      if (!known || known.host !== hostOf(url)) resetTab(tabId, url);
+      else known.url = url;
+      if (needsEvaluate(tabId) && !timers.has(tabId)) scheduleEvaluate(tabId, 300);
+    });
+  });
+
   browser.tabs.onRemoved.addListener((tabId) => {
     void ready.then(() => {
       delete state.tabs[tabId];
-      views.delete(tabId);
+      delete state.views[tabId];
       persistSoon();
     });
   });
@@ -387,9 +426,9 @@ export default defineBackground(() => {
             const t = await browser.tabs.get(id).catch(() => undefined);
             if (t?.url) state.tabs[id] = { url: t.url, host: hostOf(t.url), hosts: [hostOf(t.url)].filter(Boolean) };
           }
-          const v = views.get(id);
+          const v = state.views[id];
           if (v) port.postMessage({ type: 'view', view: v } satisfies ServerMessage);
-          if (!v || v.kind === 'idle') void evaluate(id, false);
+          if (needsEvaluate(id)) void evaluate(id, false);
         });
       } else if (msg.type === 'refresh' && tabId !== undefined) {
         void evaluate(tabId, true);

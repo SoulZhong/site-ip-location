@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest';
+import { routeLabel, routesByHost } from './mihomo';
+
+describe('routesByHost', () => {
+  it('按主机名整理线路，链路外层在前', () => {
+    const m = routesByHost({
+      connections: [
+        { start: '2026-12-02T10:00:00Z', chains: ['🇺🇸 US 01', 'AI'], metadata: { host: 'chatgpt.com' } },
+        { start: '2026-12-02T10:00:00Z', chains: ['DIRECT'], metadata: { host: 'cdn.example.cn' } },
+      ],
+    });
+    expect(m.get('chatgpt.com')?.route).toEqual({ name: '🇺🇸 US 01', chain: ['AI', '🇺🇸 US 01'] });
+    expect(m.get('cdn.example.cn')?.route.name).toBe('DIRECT');
+  });
+
+  it('同一主机名取最新的连接', () => {
+    const m = routesByHost({
+      connections: [
+        { start: '2026-12-02T10:00:05Z', chains: ['B'], metadata: { host: 'a.com' } },
+        { start: '2026-12-02T10:00:00Z', chains: ['A'], metadata: { host: 'a.com' } },
+      ],
+    });
+    expect(m.get('a.com')?.route.name).toBe('B');
+  });
+
+  it('没有 host 时退回 sniffHost / 目标 IP，缺 chains 的忽略', () => {
+    const m = routesByHost({
+      connections: [
+        { chains: ['X'], metadata: { host: '', sniffHost: 'Sniffed.com' } },
+        { chains: ['Y'], metadata: { destinationIP: '1.1.1.1' } },
+        { chains: [], metadata: { host: 'nochain.com' } },
+      ],
+    });
+    expect([...m.keys()].sort()).toEqual(['1.1.1.1', 'sniffed.com']);
+  });
+
+  it('connections 为 null 时返回空', () => {
+    expect(routesByHost({ connections: null }).size).toBe(0);
+  });
+
+  it('routeLabel', () => {
+    expect(routeLabel({ name: 'DIRECT', chain: ['DIRECT'] })).toBe('直连');
+    expect(routeLabel({ name: 'REJECT', chain: ['REJECT'] })).toBe('已拦截');
+    expect(routeLabel({ name: 'JP 01', chain: ['Proxy', 'JP 01'] })).toBe('JP 01');
+  });
+});

@@ -10,7 +10,8 @@
     "zip": "wxt zip",
     "compile": "tsc --noEmit",
     "test": "vitest run",
-    "postinstall": "wxt prepare"
+    "postinstall": "wxt prepare",
+    "detect-mihomo": "node scripts/detect-mihomo.mjs"
   },
   "devDependencies": {
     "typescript": "~5.9",

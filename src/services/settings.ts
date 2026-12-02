@@ -6,10 +6,15 @@ export interface Settings {
   overlayEnabled: boolean;
 }
 
+/**
+ * 默认值可在构建时通过 `.env.local` 预置（见 docs/agent-setup.md），
+ * 用户在设置页保存过之后以用户的设置为准。
+ */
+const env = import.meta.env as Record<string, string | undefined>;
 export const DEFAULT_SETTINGS: Settings = {
-  mihomoUrl: '',
-  mihomoSecret: '',
-  overlayEnabled: false,
+  mihomoUrl: env.WXT_MIHOMO_URL ?? '',
+  mihomoSecret: env.WXT_MIHOMO_SECRET ?? '',
+  overlayEnabled: env.WXT_OVERLAY_ENABLED === 'true',
 };
 
 export const SUGGESTED_MIHOMO_URL = 'http://127.0.0.1:9097';

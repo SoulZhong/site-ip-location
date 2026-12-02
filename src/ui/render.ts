@@ -1,7 +1,9 @@
 import { routeLabel } from '../core/mihomo';
 import { flagEmoji } from '../core/net';
 import type { Confidence, IpLocation } from '../core/types';
-import { CONFIDENCE_LABEL, SOURCE_LABEL, type ReadyView, type TabView } from '../core/view';
+import { CONFIDENCE_LABEL, SOURCE_LABEL, countryCodeOf, type ReadyView, type TabView } from '../core/view';
+
+export { countryCodeOf };
 
 /** 弹窗与浮层共用的样式；浮层放在 Shadow DOM 里，不受网页样式影响。 */
 export const STYLES = `
@@ -68,14 +70,6 @@ export function locationText(loc: IpLocation | undefined): string {
   if (!loc) return '';
   const parts = [loc.country, loc.region, loc.city].filter((p, i, a) => p && a.indexOf(p) === i);
   return parts.join(' · ') || loc.countryCode;
-}
-
-export function countryCodeOf(view: ReadyView): string | undefined {
-  return (
-    view.location?.countryCode ||
-    (view.source === 'route-only' ? view.routeCountry : undefined) ||
-    (view.source === 'cdn-edge' ? view.edge?.countryCode : undefined)
-  );
 }
 
 export interface RenderOptions {

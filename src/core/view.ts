@@ -53,6 +53,15 @@ export const SOURCE_LABEL: Record<Source, string> = {
   none: '暂时无法获取',
 };
 
+/** 用于国旗的国家代码：优先 IP 位置，其次按节点名或 CDN 机房推测。 */
+export function countryCodeOf(view: ReadyView): string | undefined {
+  return (
+    view.location?.countryCode ||
+    (view.source === 'route-only' ? view.routeCountry : undefined) ||
+    (view.source === 'cdn-edge' ? view.edge?.countryCode : undefined)
+  );
+}
+
 /** 位置和 CDN 机房都有国家代码且不同时，视为不一致。 */
 export function edgeMismatch(edge: CdnEdge | undefined, location: IpLocation | undefined): boolean {
   return Boolean(edge?.countryCode && location?.countryCode && edge.countryCode !== location.countryCode.toUpperCase());

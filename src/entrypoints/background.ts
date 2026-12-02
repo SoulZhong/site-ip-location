@@ -17,7 +17,8 @@ import { PORT_NAME, type ClientMessage, type ServerMessage } from '../core/messa
 import type { ObservedRoute } from '../core/mihomo';
 import { countryFromName, ipVersion, isLocalHost, isWebUrl } from '../core/net';
 import type { CdnEdge, IpLocation, Route, TraceResult } from '../core/types';
-import { edgeMismatch, type DivergenceView, type ReadyView, type TabView } from '../core/view';
+import { CONFIDENCE_LABEL, countryCodeOf, edgeMismatch, type DivergenceView, type ReadyView, type TabView } from '../core/view';
+import { flagIcon } from '../services/icon';
 import { ipApiProvider, locateCached, rememberLocation } from '../services/geo';
 import { fetchRoutes, MihomoError } from '../services/mihomo';
 import { loadSettings, onSettingsChanged, type Settings } from '../services/settings';
@@ -80,28 +81,47 @@ function publish(tabId: number, view: TabView): void {
       /* 端口已断开 */
     }
   }
-  void applyBadge(tabId, view);
+  void applyToolbar(tabId, view);
 }
 
-async function applyBadge(tabId: number, view: TabView): Promise<void> {
-  let text = '';
-  let color = '#6b7280';
-  if (view.kind === 'local') text = '本地';
-  else if (view.kind === 'ready') {
-    const cc =
-      view.location?.countryCode ||
-      (view.source === 'route-only' ? view.routeCountry : undefined) ||
-      (view.source === 'cdn-edge' ? view.edge?.countryCode : undefined);
-    if (view.loading && !cc) text = '…';
-    else ({ text, color } = badgeFor(cc, view.confidence, view.divergence?.hasDivergence ?? false));
+const DEFAULT_ICON = { 16: '/icon/16.png', 32: '/icon/32.png' };
+
+/**
+ * 工具栏图标显示站点视角 IP 所在国家的国旗，不用角标。
+ * 只有系统画不出彩色国旗（如 Windows）时，才退回用角标显示国家代码。
+ */
+async function applyToolbar(tabId: number, view: TabView): Promise<void> {
+  const cc = view.kind === 'ready' ? countryCodeOf(view) : undefined;
+  const icon = cc ? flagIcon(cc) : null;
+  let badge = { text: '', color: '#6b7280' };
+  if (view.kind === 'ready' && cc && !icon) {
+    badge = badgeFor(cc, view.confidence, view.divergence?.hasDivergence ?? false);
   }
   try {
-    await browser.action.setBadgeText({ tabId, text });
-    await browser.action.setBadgeBackgroundColor({ tabId, color });
-    await browser.action.setBadgeTextColor?.({ tabId, color: '#ffffff' });
+    if (icon) await browser.action.setIcon({ tabId, imageData: icon });
+    else await browser.action.setIcon({ tabId, path: DEFAULT_ICON });
+    await browser.action.setBadgeText({ tabId, text: badge.text });
+    if (badge.text) await browser.action.setBadgeBackgroundColor({ tabId, color: badge.color });
+    await browser.action.setTitle({ tabId, title: toolbarTitle(view) });
   } catch {
     /* 标签页已关闭 */
   }
+}
+
+/** 鼠标悬停在图标上时的提示。 */
+function toolbarTitle(view: TabView): string {
+  if (view.kind === 'local') return `${view.host} · 本地或内网地址`;
+  if (view.kind !== 'ready') return 'IP 位置';
+  const loc = view.location ? [view.location.country, view.location.city].filter(Boolean).join(' ') : '';
+  return [
+    view.host,
+    view.ip ?? (view.loading ? '查询中…' : 'IP 未知'),
+    loc,
+    CONFIDENCE_LABEL[view.confidence],
+    view.divergence?.hasDivergence ? '⚠ 有线路分歧' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 // ---------- 评估 ----------

@@ -236,25 +236,26 @@ async function fetchEcho(force: boolean): Promise<EchoResult | undefined> {
   }
 }
 
-/** 探针最短间隔：线路-IP 记录有 30 分钟有效期，没必要频繁探测。 */
+/** 同一条线路两次探测的最短间隔：探针走哪条线路由分流规则决定，短时间内重复探测多半还是学不到。 */
 const PROBE_INTERVAL_MS = 60 * 1000;
-let lastProbeAt = 0;
-
-/**
- * 请求一组 IP 回显探针，再看它们各自走了哪条线路，记下"线路 → 出口 IP"。
- * 用于 ip-api 走的线路与目标线路不同的情况，比如主域名直连、查询服务却走了代理。
- */
+/** 每条线路最近一次为它发起探测的时间 */
+const probeAttempts = new Map<string, number>();
 let probing: Promise<void> | undefined;
 
 /**
- * 正在探测时直接等那一轮结束，而不是因"刚探测过"跳过：
- * 否则页面加载中连续触发的第二次评估会在探测结果回来之前就给出"IP 未知"。
+ * 为还不知道出口 IP 的线路请求一组 IP 回显探针，再看探针各自走了哪条线路，记下"线路 → 出口 IP"。
+ * - 正在探测时先等那一轮结束，而不是直接跳过：否则页面加载中连续触发的评估会在结果回来前给出"IP 未知"；
+ * - 间隔按线路计算：刚切换的节点是新线路，会立刻探测，不受其他线路刚探测过的影响。
  */
-async function probeRoutes(force: boolean): Promise<void> {
-  if (probing) return probing;
+async function probeRoutes(force: boolean, wanted: string[]): Promise<void> {
+  if (probing) await probing;
   const now = Date.now();
-  if (!force && now - lastProbeAt < PROBE_INTERVAL_MS) return;
-  lastProbeAt = now;
+  const todo = wanted.filter(
+    (r) => nodeBookLookup(state.nodeBook, r, undefined, now).candidates.length === 0 &&
+      (force || now - (probeAttempts.get(r) ?? 0) >= PROBE_INTERVAL_MS),
+  );
+  if (todo.length === 0 || probing) return probing;
+  for (const r of todo) probeAttempts.set(r, now);
   probing = (async () => {
     const results = await runProbes();
     if (results.length === 0) return;
@@ -337,12 +338,9 @@ async function evaluate(tabId: number, force: boolean): Promise<void> {
 
   // 4. 还不知道出口 IP 的线路（主域名的，以及分歧线路的），用探针补上
   if (mihomoOk) {
-    const missing = (name: string) => nodeBookLookup(state.nodeBook, name, undefined, Date.now()).candidates.length === 0;
-    const primaryMissing = !trace && primaryRoute !== undefined && missing(primaryRoute.name);
-    const groupsMissing = computeDivergence(host, primaryRoute, tab.hosts, (h) => state.routes[h]).groups.some((g) =>
-      missing(g.route.name),
-    );
-    if (primaryMissing || groupsMissing) await probeRoutes(force);
+    const wanted = computeDivergence(host, primaryRoute, tab.hosts, (h) => state.routes[h]).groups.map((g) => g.route.name);
+    if (!trace && primaryRoute) wanted.unshift(primaryRoute.name);
+    await probeRoutes(force, wanted);
   }
   if (stale()) return;
 
